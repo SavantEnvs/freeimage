@@ -1,0 +1,55 @@
+// mayhem/fuzz_loadmultibitmap.cpp.src -- libFuzzer harness for FreeImage's multi-page in-memory
+// decode entry point: FreeImage_LoadMultiBitmapFromMemory. Complements load_from_memory_fuzzer.cpp
+// by exercising MultiPage.cpp and the multi-frame paths of PluginTIFF/PluginGIF/PluginICO
+// (page directory / animation parsing) that a single-image load never reaches.
+//
+// Shipped as a non-compiling `.src` name; mayhem/build.sh copies it to a real .cpp before
+// compiling. Pure in-memory decode of attacker-controlled bytes: NO file I/O.
+#include "FreeImage.h"
+
+#include <cstdint>
+#include <cstddef>
+
+extern "C" int LLVMFuzzerInitialize(int * /*argc*/, char *** /*argv*/) {
+    FreeImage_Initialise();
+    FreeImage_SetOutputMessage(nullptr);
+    return 0;
+}
+
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    if (size == 0) {
+        return 0;
+    }
+
+    FIMEMORY *stream = FreeImage_OpenMemory(const_cast<BYTE *>(data), static_cast<DWORD>(size));
+    if (!stream) {
+        return 0;
+    }
+
+    FREE_IMAGE_FORMAT fif = FreeImage_GetFileTypeFromMemory(stream, static_cast<int>(size));
+    if (fif == FIF_UNKNOWN || !FreeImage_FIFSupportsReading(fif)) {
+        FreeImage_CloseMemory(stream);
+        return 0;
+    }
+
+    FIMULTIBITMAP *mb = FreeImage_LoadMultiBitmapFromMemory(fif, stream, 0);
+    if (mb) {
+        int pages = FreeImage_GetPageCount(mb);
+        // Bound how many pages we lock -- a hostile input could claim an enormous page count;
+        // we only want to exercise the per-page decode path, not iterate an attacker-chosen
+        // trip count indefinitely.
+        int limit = pages < 8 ? pages : 8;
+        for (int i = 0; i < limit; i++) {
+            FIBITMAP *page = FreeImage_LockPage(mb, i);
+            if (page) {
+                (void)FreeImage_GetWidth(page);
+                (void)FreeImage_GetHeight(page);
+                FreeImage_UnlockPage(mb, page, FALSE);
+            }
+        }
+        FreeImage_CloseMultiBitmap(mb);
+    }
+
+    FreeImage_CloseMemory(stream);
+    return 0;
+}

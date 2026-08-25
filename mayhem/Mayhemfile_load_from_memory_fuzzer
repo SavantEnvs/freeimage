@@ -1,0 +1,9 @@
+project: savantenvs/freeimage
+target: load_from_memory_fuzzer
+testsuite:
+  - https://$MAYHEM_DOMAIN/$MAYHEM_PROJECT/$MAYHEM_TARGET/testsuite.tar
+  - file://mayhem/load_from_memory_fuzzer/testsuite
+cmds:
+  - cmd: /mayhem/load_from_memory_fuzzer
+    libfuzzer: true
+    dictionary: /mayhem/mayhem/freeimage.dict

@@ -1,0 +1,9 @@
+project: savantenvs/freeimage
+target: fuzz_loadmultibitmap
+testsuite:
+  - https://$MAYHEM_DOMAIN/$MAYHEM_PROJECT/$MAYHEM_TARGET/testsuite.tar
+  - file://mayhem/fuzz_loadmultibitmap/testsuite
+cmds:
+  - cmd: /mayhem/fuzz_loadmultibitmap
+    libfuzzer: true
+    dictionary: /mayhem/mayhem/freeimage.dict

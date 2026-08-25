@@ -1,0 +1,62 @@
+// mayhem/load_from_memory_fuzzer.cpp.src -- libFuzzer harness for FreeImage's primary in-memory
+// decode entry point: FreeImage_LoadFromMemory (auto-detected format from the byte stream).
+//
+// Named to match OSS-Fuzz's own project/fuzzer for FreeImage
+// (google/oss-fuzz projects/freeimage/load_from_memory_fuzzer.cc, §6.2 item 12 harness parity).
+// Our version is a strict superset of theirs: OSS-Fuzz's harness only ever calls
+// FreeImage_LoadFromMemory when the sniffed format is FIF_BMP; this one exercises every format
+// FreeImage can sniff+decode (BMP, PNG, JPEG, GIF, TIFF, TARGA, ICO, ...).
+//
+// Shipped as a non-compiling `.src` name (per the net-new worker brief: a harness must not be
+// picked up by any normal build glob) -- mayhem/build.sh copies it to a real .cpp before
+// compiling. Pure in-memory decode of attacker-controlled bytes: NO file I/O, so it behaves
+// identically whether run locally, in fuzz-smoke, or under Mayhem's read-only /mayhem image.
+#include "FreeImage.h"
+
+#include <cstdint>
+#include <cstddef>
+
+extern "C" int LLVMFuzzerInitialize(int * /*argc*/, char *** /*argv*/) {
+    // Route FreeImage's own error/warning callbacks to a no-op so a malformed input's plugin
+    // diagnostics don't spam stderr across millions of executions.
+    FreeImage_Initialise();
+    FreeImage_SetOutputMessage(nullptr);
+    return 0;
+}
+
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    if (size == 0) {
+        return 0;
+    }
+
+    // FreeImage_OpenMemory takes a non-const BYTE*; it only reads through this pointer when
+    // opened in read mode (no size_in_bytes==0 special-casing needed since size>0 here).
+    FIMEMORY *stream = FreeImage_OpenMemory(const_cast<BYTE *>(data), static_cast<DWORD>(size));
+    if (!stream) {
+        return 0;
+    }
+
+    FREE_IMAGE_FORMAT fif = FreeImage_GetFileTypeFromMemory(stream, static_cast<int>(size));
+    if (fif == FIF_UNKNOWN) {
+        // Fall back to nothing -- we deliberately do NOT guess from an extension (there is
+        // none for raw fuzzer bytes); an unsniffable format is a legitimate "nothing to do".
+        FreeImage_CloseMemory(stream);
+        return 0;
+    }
+
+    if (FreeImage_FIFSupportsReading(fif)) {
+        FIBITMAP *dib = FreeImage_LoadFromMemory(fif, stream, 0);
+        if (dib) {
+            // Touch a handful of accessors so basic metadata/pixel-access code paths are
+            // covered too, not just the decode itself.
+            (void)FreeImage_GetWidth(dib);
+            (void)FreeImage_GetHeight(dib);
+            (void)FreeImage_GetBPP(dib);
+            (void)FreeImage_GetImageType(dib);
+            FreeImage_Unload(dib);
+        }
+    }
+
+    FreeImage_CloseMemory(stream);
+    return 0;
+}
